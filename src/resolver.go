@@ -16,6 +16,7 @@ import (
 //	1. /etc/hosts (rápido e offline)
 //	2. reverse DNS (net.LookupAddr)
 //	3. NetBIOS name service (UDP :137, útil para dispositivos Windows)
+//	4. mDNS/Bonjour (UDP :5353, para Apple e dispositivos modernos)
 //
 // Cada método tem seu próprio timeout e a chamada é feita em paralelo,
 // retornando o primeiro resultado não vazio.
@@ -216,6 +217,7 @@ func resolveHostname(ip string, isSelf bool) string {
 		{"hosts", func() string { return lookupHostsFile(ip) }},
 		{"dns", func() string { return reverseDNS(ip) }},
 		{"netbios", func() string { return netbiosName(ip) }},
+		{"mdns", func() string { return mdnsName(ip) }},
 	}
 
 	ch := make(chan string, len(sources))

@@ -20,6 +20,7 @@ marcando **a própria máquina** (a que executa o scan) **em vermelho**.
   - `/etc/hosts`
   - reverse DNS (`net.LookupAddr`)
   - **NetBIOS** (UDP `:137`) para dispositivos Windows
+  - **mDNS/Bonjour** (UDP `:5353`) para Apple (iPhone/Mac) e dispositivos modernos
   - hostname local da própria máquina
 - **Fabricante (OUI)** a partir do MAC, com base embutida e carregamento automático de
   bases do sistema (`/usr/share/ieee-data/oui.txt`, etc.).
