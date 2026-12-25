@@ -57,7 +57,7 @@ func fatal(err error) {
 func printVersion() {
 	fmt.Printf("neodiscover %s-%s\n", version, release)
 	fmt.Printf("build: %s (commit %s)\n", buildDate, commit)
-	fmt.Printf("licença: GPL-3.0-or-later — fork Go do netdiscover\n")
+	fmt.Printf("licença: GPL-3.0\n")
 }
 
 // runParsable executa em modo parsable (sem tela, formato tabular p/ scripts).
@@ -111,7 +111,7 @@ func printParsable(scanner *Scanner, withHeader bool) {
 		fmt.Printf("# neodiscover %s — scan em %s (%s)\n", version, iface.Name, iface.CIDR)
 		fmt.Println("# IP            MAC Address       Hostname             Vendor      Count Self")
 	}
-	
+
 	for _, h := range hosts {
 		self := ""
 		if h.IsSelf {

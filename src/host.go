@@ -22,11 +22,10 @@ type Host struct {
 
 // HostTable é uma tabela thread-safe de hosts, deduplicada por IP.
 type HostTable struct {
-	mu       sync.RWMutex
-	hosts    map[string]*Host
-	order    []*Host
-	self     map[string]bool // IPs locais da própria máquina
-	lastScan time.Time       // marcador do último ciclo de verificação de presença
+	mu    sync.RWMutex
+	hosts map[string]*Host
+	order []*Host
+	self  map[string]bool // IPs locais da própria máquina
 }
 
 // NewHostTable cria uma tabela vazia. selfIPs pode ser vazio; a detecção de
@@ -79,37 +78,28 @@ func (t *HostTable) AddOrUpdate(ip, mac string, pktLen int) (*Host, bool) {
 	return h, true
 }
 
-// BeginScanCycle marca o início de um ciclo de verificação de presença.
-// Qualquer host visto após este instante é considerado "respondendo".
-func (t *HostTable) BeginScanCycle() {
-	t.mu.Lock()
-	t.lastScan = time.Now()
-	t.mu.Unlock()
-}
-
-// FinishScanCycle contabiliza o resultado de um ciclo: hosts vistos durante o
-// ciclo zeram a contagem de falhas; hosts não vistos incrementam Misses. Um
-// host só é marcado offline após maxMisses ciclos consecutivos sem resposta,
-// o que evita falsos positivos (dispositivos que ocasionalmente não respondem
-// a um único ARP request).
-func (t *HostTable) FinishScanCycle(maxMisses int) {
+// FinishScanCycle marca hosts offline com base no tempo decorrido desde a
+// última resposta: um host só é considerado desconectado quando fica sem
+// responder por mais de `timeout`. Como o re-scan roda a cada ~timeout/3, um
+// host presente sempre tem LastSeen recente; atrasos pontuais de resposta ou
+// um ARP perdido não causam falsos positivos, pois o host volta a responder
+// dentro da janela. O próprio IP nunca fica offline.
+func (t *HostTable) FinishScanCycle(timeout time.Duration) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	mark := t.lastScan
+	now := time.Now()
 	for _, h := range t.order {
 		if h.IsSelf {
 			h.Online = true // a própria máquina nunca fica offline
 			h.Misses = 0
 			continue
 		}
-		if !h.LastSeen.Before(mark) {
-			h.Misses = 0
-			h.Online = true
-		} else {
+		if now.Sub(h.LastSeen) > timeout {
+			h.Online = false
 			h.Misses++
-			if h.Misses >= maxMisses {
-				h.Online = false
-			}
+		} else {
+			h.Online = true
+			h.Misses = 0
 		}
 	}
 }

@@ -172,9 +172,6 @@ func (s *Scanner) keepAliveLoop(ctx, listenCtx context.Context, cancelListen con
 	rescanTicker := time.NewTicker(rescanInterval)
 	defer rescanTicker.Stop()
 
-	// Nº de re-scans consecutivos sem resposta antes de considerar offline.
-	const maxMisses = 3
-
 	for {
 		select {
 		case <-ctx.Done():
@@ -183,7 +180,6 @@ func (s *Scanner) keepAliveLoop(ctx, listenCtx context.Context, cancelListen con
 			if s.presenceTimeout <= 0 {
 				continue
 			}
-			s.table.BeginScanCycle()
 			if !s.opts.Passive {
 				s.sendAll(ctx, targets, true) // re-pergunta (sem espera)
 			}
@@ -193,7 +189,10 @@ func (s *Scanner) keepAliveLoop(ctx, listenCtx context.Context, cancelListen con
 				return
 			case <-time.After(600 * time.Millisecond):
 			}
-			s.table.FinishScanCycle(maxMisses)
+			// A marcação de offline usa o tempo desde a última resposta; um
+			// host presente (que responde a cada re-scan) nunca é marcado
+			// offline mesmo que algum ARP individual se atrase ou se perca.
+			s.table.FinishScanCycle(s.presenceTimeout)
 		}
 	}
 }

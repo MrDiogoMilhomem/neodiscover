@@ -27,9 +27,11 @@ marcando **a própria máquina** (a que executa o scan) **em vermelho**.
 - Seleção inteligente da interface (evita `docker0`, `veth`, `br-`, etc.).
 - **Tela dinâmica interativa** no estilo do netdiscover original, atualizada em tempo real.
 - **Detecção de hosts desconectados**: o scanner re-pergunta à rede periodicamente e marca
-  como **offline** (exibidos apagados) os dispositivos que deixaram de responder. Para evitar
-  falsos positivos, um host só é considerado desconectado após **3 ciclos consecutivos sem
-  resposta** — um único ARP perdido não o marca como offline.
+  como **offline** (exibidos apagados) os dispositivos que deixaram de responder. A detecção é
+  **baseada no tempo desde a última resposta**: um host só é considerado desconectado quando fica
+  sem responder por mais de `-t` segundos (padrão 15). Como o re-scan roda a cada ~1/3 do tempo,
+  um host presente sempre tem resposta recente — atrasos pontuais ou um ARP perdido não causam
+  falsos positivos.
 - Saída **parsable** (`-P`/`-L`/`-N`) para scripts.
 - Respeita `NO_COLOR`.
 
@@ -306,9 +308,9 @@ atualizando `Count` e `Len` em tempo real até você sair com Ctrl+C.
 
 > A linha do **próprio IP** (a máquina onde o neodiscover está rodando) é exibida
 > **inteira em vermelho**. Dispositivos que **deixaram de responder** são exibidos
-> **apagados** (dim) e com `(offline)` no nome. A detecção é tolerante a falhas: o host
-> precisa falhar **3 verificações consecutivas** antes de ser marcado offline, evitando
-> que um único ARP perdido marque um dispositivo presente como desconectado (ajuste
+> **apagados** (dim) e com `(offline)` no nome. A detecção é tolerante a falhas: um host só é
+> marcado offline quando fica sem responder por mais de `-t` segundos (padrão 15) — um ARP
+> perdido ou um atraso pontual não marcam um dispositivo presente como desconectado (ajuste
 > o tempo com `-t segundos`).
 
 ---

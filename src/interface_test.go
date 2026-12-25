@@ -111,37 +111,36 @@ func TestHostTableSelf(t *testing.T) {
 	}
 }
 
-// TestPresenceCycle verifica a detecção de desconexão com múltiplas falhas
-// consecutivas (evita falsos positivos de hosts que não respondem a um único ARP).
+// TestPresenceCycle verifica a detecção de desconexão baseada no tempo
+// decorrido desde a última resposta: hosts com resposta recente permanecem
+// online e só ficam offline após o timeout expirar sem novas respostas.
 func TestPresenceCycle(t *testing.T) {
 	table := NewHostTable(map[string]bool{"192.168.1.10": true})
 	h1, _ := table.AddOrUpdate("192.168.1.10", "aa:bb:cc:dd:ee:ff", 60) // self
 	h2, _ := table.AddOrUpdate("192.168.1.11", "11:22:33:44:55:66", 60)
 
-	const maxMisses = 3
+	const timeout = 15 * time.Second
 
-	// 1º ciclo sem resposta: ainda online (apenas 1 falha).
-	table.BeginScanCycle()
-	time.Sleep(time.Millisecond)
-	table.FinishScanCycle(maxMisses)
-	if h2.Misses != 1 || !h2.Online {
-		t.Fatalf("após 1 falha: Misses=%d Online=%v, esperado 1 e true", h2.Misses, h2.Online)
+	// Host com resposta recente permanece online (mesmo sem resposta no ciclo).
+	table.FinishScanCycle(timeout)
+	if !h2.Online {
+		t.Fatal("host com resposta recente deveria estar online")
+	}
+	if h2.Misses != 0 {
+		t.Fatalf("Misses=%d, esperado 0 para host online", h2.Misses)
 	}
 
-	// 2º ciclo: ainda online.
-	table.BeginScanCycle()
-	time.Sleep(time.Millisecond)
-	table.FinishScanCycle(maxMisses)
-	if h2.Misses != 2 || !h2.Online {
-		t.Fatalf("após 2 falhas: Misses=%d Online=%v, esperado 2 e true", h2.Misses, h2.Online)
-	}
-
-	// 3º ciclo: atinge o limite -> offline.
-	table.BeginScanCycle()
-	time.Sleep(time.Millisecond)
-	table.FinishScanCycle(maxMisses)
+	// Simula um host que não responde há mais que o timeout (atraso pontual
+	// de um ARP não basta para derrubá-lo; só a ausência prolongada derruba).
+	table.mu.Lock()
+	h2.LastSeen = time.Now().Add(-1 * time.Minute)
+	table.mu.Unlock()
+	table.FinishScanCycle(timeout)
 	if h2.Online {
-		t.Fatal("esperado offline após 3 falhas consecutivas")
+		t.Fatal("host sem resposta por mais que o timeout deveria ficar offline")
+	}
+	if h2.Misses == 0 {
+		t.Fatal("Misses deveria ter incrementado para host offline")
 	}
 
 	// O próprio IP nunca fica offline.
@@ -149,17 +148,12 @@ func TestPresenceCycle(t *testing.T) {
 		t.Error("o próprio IP nunca deveria ficar offline")
 	}
 
-	// Host volta a responder: zera misses e fica online.
+	// Host volta a responder: zera misses e fica online novamente.
 	table.AddOrUpdate("192.168.1.11", "11:22:33:44:55:66", 60)
-	if h2.Misses != 0 || !h2.Online {
-		t.Errorf("após responder: Misses=%d Online=%v, esperado 0 e true", h2.Misses, h2.Online)
+	if !h2.Online {
+		t.Error("após responder, host deveria ficar online")
 	}
-
-	// Uma resposta interrompe a contagem: nova sequência reinicia.
-	table.BeginScanCycle()
-	time.Sleep(time.Millisecond)
-	table.FinishScanCycle(maxMisses)
-	if h2.Misses != 1 {
-		t.Errorf("sequência deveria reiniciar: Misses=%d, esperado 1", h2.Misses)
+	if h2.Misses != 0 {
+		t.Errorf("após responder: Misses=%d, esperado 0", h2.Misses)
 	}
 }
