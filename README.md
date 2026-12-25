@@ -75,8 +75,6 @@ marcando **a própria máquina** (a que executa o scan) **em vermelho**.
 ### Compilar (dentro do diretório do projeto)
 
 ```bash
-cd /home/diogo/neodiscover
-
 # 1) Usando o Makefile (recomendado)
 make build                 # gera ./neodiscover
 
@@ -110,7 +108,6 @@ make fmt     # formata o código (go fmt)
 Instala em `/usr/local/sbin/neodiscover` (requer `root`):
 
 ```bash
-cd /home/diogo/neodiscover
 make install            # se já for root
 # ou
 sudo make install
@@ -119,7 +116,6 @@ sudo make install
 ### Opção B — Instalação manual (recomendada para sistemas de pacotes)
 
 ```bash
-cd /home/diogo/neodiscover
 make build                      # garante o binário atualizado
 
 sudo install -d /usr/local/sbin
@@ -133,7 +129,6 @@ which neodiscover
 ### Opção C — Instalação no diretório do usuário (sem root)
 
 ```bash
-cd /home/diogo/neodiscover
 make build
 install -m 0755 neodiscover ~/.local/bin/
 # adicione ~/.local/bin ao PATH, se necessário
@@ -159,7 +154,6 @@ sudo setcap cap_net_raw,cap_net_admin=ep /usr/local/sbin/neodiscover
 ### Desinstalação
 
 ```bash
-cd /home/diogo/neodiscover
 make uninstall     # remove /usr/local/sbin/neodiscover (requer root)
 # ou
 sudo rm -f /usr/local/sbin/neodiscover
