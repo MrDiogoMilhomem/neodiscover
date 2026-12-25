@@ -1,0 +1,30 @@
+# Binário compilado
+neodiscover
+neodiscover.exe
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Binário de teste do Go
+*.test
+
+# Cobertura de testes
+*.out
+coverage.txt
+
+# IDEs e editores
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Sistema operacional
+.DS_Store
+Thumbs.db
+
+# Build cache
+/build/
+/dist/

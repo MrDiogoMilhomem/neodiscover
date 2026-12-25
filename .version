@@ -1,0 +1,14 @@
+# neodiscover — arquivo de versão
+NAME=neodiscover
+VERSION=0.3.2
+RELEASE=1
+
+MAINTAINER=Diogo Sa <diogomihomem908@gmail.com>
+DESCRIPTION=Ferramenta de descoberta de hosts na rede via ARP
+HOMEPAGE=https://github.com/MrDiogoMilhomem/neodiscover
+LICENSE=GPL-3.0
+
+# Dependências do pacote (vazias: binário estático, sem dependências externas)
+DEPENDS=
+SECTION=net
+PRIORITY=optional
