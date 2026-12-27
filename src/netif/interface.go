@@ -1,4 +1,5 @@
-package main
+// Package netif — seleção de interfaces de rede e cálculo de ranges CIDR.
+package netif
 
 import (
 	"encoding/binary"
@@ -19,6 +20,9 @@ type InterfaceInfo struct {
 	CIDR      string
 	PrefixLen int
 }
+
+// All é o seletor usado com -i all (escanear todas as interfaces não virtuais).
+const All = "all"
 
 // LocalInterfaces retorna as interfaces ativas (up, não loopback) com IPv4,
 // já calculando rede e broadcast. InterfaceInfo contém somente dados IPv4.
@@ -66,7 +70,7 @@ func LocalInterfaces() ([]InterfaceInfo, error) {
 				IP:        ip,
 				Mask:      ipNet.Mask,
 				Network:   netw,
-				Broadcast: broadcastIP(netw, ipNet.Mask),
+				Broadcast: BroadcastIP(netw, ipNet.Mask),
 				CIDR:      fmt.Sprintf("%s/%d", netw.String(), ones),
 				PrefixLen: ones,
 			})
@@ -75,7 +79,7 @@ func LocalInterfaces() ([]InterfaceInfo, error) {
 
 	sort.Slice(out, func(i, j int) bool {
 		// Prioriza interfaces físicas (Ethernet/WiFi) e IPs de rede privada.
-		si, sj := scoreInterface(out[i]), scoreInterface(out[j])
+		si, sj := ScoreInterface(out[i]), ScoreInterface(out[j])
 		if si != sj {
 			return si > sj
 		}
@@ -88,24 +92,24 @@ func LocalInterfaces() ([]InterfaceInfo, error) {
 	return out, nil
 }
 
-// scoreInterface dá uma pontuação para ordenar a escolha de interface:
+// ScoreInterface dá uma pontuação para ordenar a escolha de interface:
 // evita bridge/veth/docker/tun e prefere IPs de rede privada e cabeamento Ethernet.
-func scoreInterface(ifc InterfaceInfo) int {
+func ScoreInterface(ifc InterfaceInfo) int {
 	s := 0
 	switch {
-	case isVirtualInterface(ifc.Name):
+	case IsVirtualInterface(ifc.Name):
 		s = 0
 	default:
 		s = 100
 	}
-	if isPrivateIP(ifc.IP) {
+	if IsPrivateIP(ifc.IP) {
 		s += 20
 	}
 	return s
 }
 
-// isVirtualInterface identifica interfaces comuns não adequadas ao scan de LAN.
-func isVirtualInterface(name string) bool {
+// IsVirtualInterface identifica interfaces comuns não adequadas ao scan de LAN.
+func IsVirtualInterface(name string) bool {
 	virtual := []string{"docker", "veth", "br-", "virbr", "vmnet", "tun", "tap", "wg", "vpn", "tailscale", "utun", "lo", "zeth", "zbr"}
 	for _, v := range virtual {
 		if len(name) >= len(v) && name[:len(v)] == v {
@@ -115,7 +119,8 @@ func isVirtualInterface(name string) bool {
 	return false
 }
 
-func isPrivateIP(ip net.IP) bool {
+// IsPrivateIP verifica se um IPv4 está em faixa privada (RFC 1918).
+func IsPrivateIP(ip net.IP) bool {
 	ip4 := ip.To4()
 	if ip4 == nil {
 		return false
@@ -133,7 +138,8 @@ func isPrivateIP(ip net.IP) bool {
 	return false
 }
 
-func broadcastIP(netw net.IP, mask net.IPMask) net.IP {
+// BroadcastIP calcula o endereço de broadcast de uma rede.
+func BroadcastIP(netw net.IP, mask net.IPMask) net.IP {
 	b := make(net.IP, 4)
 	for i := 0; i < 4; i++ {
 		b[i] = netw[i] | (^mask[i] & 0xFF)
@@ -141,22 +147,75 @@ func broadcastIP(netw net.IP, mask net.IPMask) net.IP {
 	return b
 }
 
-// pickInterface escolhe a interface a usar. Se name for fornecido, valida-o;
-// caso contrário, escolhe a melhor (LocalInterfaces já ordena).
-func pickInterface(name string) (InterfaceInfo, error) {
-	ifaces, err := LocalInterfaces()
+// PickInterfaces escolhe as interfaces a usar. Aceita:
+//   - ""        → a melhor interface (LocalInterfaces já ordena);
+//   - "all"     → todas as interfaces não virtuais;
+//   - "eth0"    → uma interface específica (valida);
+//   - "eth0,wlan0" → lista específica separada por vírgula.
+func PickInterfaces(spec string) ([]InterfaceInfo, error) {
+	all, err := LocalInterfaces()
 	if err != nil {
-		return InterfaceInfo{}, err
+		return nil, err
 	}
-	if name != "" {
-		for _, ifc := range ifaces {
+
+	switch spec {
+	case "", All:
+		if spec == All {
+			var out []InterfaceInfo
+			for _, ifc := range all {
+				if !IsVirtualInterface(ifc.Name) {
+					out = append(out, ifc)
+				}
+			}
+			if len(out) == 0 {
+				return nil, fmt.Errorf("nenhuma interface não-virtual encontrada")
+			}
+			return out, nil
+		}
+		return all[:1], nil
+	}
+
+	var out []InterfaceInfo
+	for _, name := range splitNames(spec) {
+		found := false
+		for _, ifc := range all {
 			if ifc.Name == name {
-				return ifc, nil
+				out = append(out, ifc)
+				found = true
+				break
 			}
 		}
-		return InterfaceInfo{}, fmt.Errorf("interface %q não encontrada ou sem IPv4", name)
+		if !found {
+			return nil, fmt.Errorf("interface %q não encontrada ou sem IPv4", name)
+		}
 	}
-	return ifaces[0], nil
+	return out, nil
+}
+
+// splitNames divide uma lista de nomes separados por vírgula (ignora vazios).
+func splitNames(spec string) []string {
+	var out []string
+	for _, n := range splitComma(spec) {
+		if n != "" {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func splitComma(s string) []string {
+	var out []string
+	cur := ""
+	for _, r := range s {
+		if r == ',' {
+			out = append(out, cur)
+			cur = ""
+			continue
+		}
+		cur += string(r)
+	}
+	out = append(out, cur)
+	return out
 }
 
 // SelfIPs retorna todos os IPs IPv4 desta máquina (todas as interfaces).
@@ -185,13 +244,13 @@ func SelfIPs() (map[string]bool, error) {
 	return seen, nil
 }
 
-// ipToUint32 e uint32ToIP convertem entre endereços IPv4 e inteiros,
+// IPToUint32 e Uint32ToIP convertem entre endereços IPv4 e inteiros,
 // tratando o endereço como big-endian para que a aritmética de rede seja trivial.
-func ipToUint32(ip net.IP) uint32 {
+func IPToUint32(ip net.IP) uint32 {
 	return binary.BigEndian.Uint32(ip.To4())
 }
 
-func uint32ToIP(v uint32) net.IP {
+func Uint32ToIP(v uint32) net.IP {
 	ip := make(net.IP, 4)
 	binary.BigEndian.PutUint32(ip, v)
 	return ip
@@ -205,43 +264,50 @@ type ipRange struct {
 	count uint32
 }
 
-// cidrRange calcula o intervalo de hosts para um CIDR.
-func cidrRange(cidr string) (ipRange, error) {
+// CIDRRange calcula o intervalo de hosts para um CIDR.
+func CIDRRange(cidr string) (start, end, count uint32, err error) {
+	ipNet, perr := parseCIDR(cidr)
+	if perr != nil {
+		return 0, 0, 0, perr
+	}
+
+	// Máscara e rede derivadas apenas do IPNet (independem do IP informado).
+	ones, bits := ipNet.Mask.Size()
+	hostBits := bits - ones
+	totalHosts := uint32(1<<hostBits) - 2 // menos rede e broadcast
+	if totalHosts == 0 {
+		return 0, 0, 0, fmt.Errorf("CIDR %q não tem hosts utilizáveis", cidr)
+	}
+
+	network := ipNet.IP.Mask(ipNet.Mask)
+	networkU32 := IPToUint32(network)
+	start = networkU32 + 1
+	end = networkU32 + totalHosts
+	return start, end, end - start + 1, nil
+}
+
+// parseCIDR valida um CIDR IPv4 e devolve o IPNet mascarado.
+func parseCIDR(cidr string) (*net.IPNet, error) {
 	ip, ipNet, err := net.ParseCIDR(cidr)
 	if err != nil {
-		return ipRange{}, fmt.Errorf("CIDR inválido %q: %w", cidr, err)
+		return nil, fmt.Errorf("CIDR inválido %q: %w", cidr, err)
 	}
 	ones, bits := ipNet.Mask.Size()
 	if bits != 32 {
-		return ipRange{}, fmt.Errorf("CIDR %q não é IPv4", cidr)
+		return nil, fmt.Errorf("CIDR %q não é IPv4", cidr)
 	}
 	if ones < 1 || ones > 30 {
-		return ipRange{}, fmt.Errorf("prefixo /%d fora do intervalo permitido (1..30)", ones)
+		return nil, fmt.Errorf("prefixo /%d fora do intervalo permitido (1..30)", ones)
 	}
-	_ = ip // mantém o IP de referência (a rede é derivada da máscara)
-
-	network := ipNet.IP.Mask(ipNet.Mask)
-	networkU32 := ipToUint32(network)
-	hosts := uint32(1) << (32 - ones)
-	broadcastU32 := networkU32 | (hosts - 1)
-	start := networkU32 + 1
-	end := broadcastU32 - 1
-	if end < start {
-		return ipRange{}, fmt.Errorf("CIDR %q não tem hosts utilizáveis", cidr)
-	}
-	return ipRange{start: start, end: end, count: end - start + 1}, nil
+	_ = ip // o IP de referência não interfere (a rede é derivada da máscara)
+	return ipNet, nil
 }
 
-// interfaceRange deriva o CIDR da rede da interface.
-func interfaceRange(ifc InterfaceInfo) (ipRange, error) {
-	return cidrRange(fmt.Sprintf("%s/%d", ifc.Network.String(), ifc.PrefixLen))
-}
-
-// forEach itera sobre os hosts do intervalo, chamando fn para cada endereço.
-// fn recebe o IP; se retornar false, a iteração é interrompida.
-func (r ipRange) forEach(fn func(net.IP) bool) {
-	for v := r.start; v <= r.end; v++ {
-		if !fn(uint32ToIP(v)) {
+// ForEachRange itera sobre os hosts do intervalo, chamando fn para cada
+// endereço. fn recebe o IP; se retornar false, a iteração é interrompida.
+func ForEachRange(start, end uint32, fn func(net.IP) bool) {
+	for v := start; v <= end; v++ {
+		if !fn(Uint32ToIP(v)) {
 			return
 		}
 	}

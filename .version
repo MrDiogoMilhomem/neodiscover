@@ -1,6 +1,6 @@
 # neodiscover — arquivo de versão
 NAME=neodiscover
-VERSION=0.4.0
+VERSION=0.5.0
 RELEASE=1
 
 MAINTAINER=Diogo Sa <diogomihomem908@gmail.com>

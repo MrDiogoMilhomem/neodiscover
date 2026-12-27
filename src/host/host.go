@@ -1,23 +1,31 @@
-package main
+// Package host — modelo de dados e tabela de hosts descobertos.
+package host
 
 import (
 	"sync"
 	"time"
+
+	"neodiscover/src/fingerprint"
+	"neodiscover/src/oui"
+	"neodiscover/src/resolver"
 )
 
 // Host representa um dispositivo descoberto na rede.
 type Host struct {
-	IP        string
-	MAC       string
-	Hostname  string
-	Vendor    string
-	Count     int
-	TotalLen  int // tamanho total acumulado dos pacotes (bytes)
-	IsSelf    bool
-	Online    bool // presente na rede (visto recentemente)
-	Misses    int  // ciclos de re-scan consecutivos sem resposta
-	FirstSeen time.Time
-	LastSeen  time.Time
+	IP          string
+	MAC         string
+	Hostname    string
+	Vendor      string
+	Fingerprint string // classificação básica de dispositivo/OS (ver fingerprint)
+	Count       int
+	TotalLen    int // tamanho total acumulado dos pacotes (bytes)
+	IsSelf      bool
+	Online      bool   // presente na rede (visto recentemente)
+	Misses      int    // ciclos de re-scan consecutivos sem resposta
+	VLAN        int    // VLAN ID do frame que originou o primeiro contato (0 = sem tag)
+	Iface       string // interface que observou o host (útil com -i all)
+	FirstSeen   time.Time
+	LastSeen    time.Time
 }
 
 // HostTable é uma tabela thread-safe de hosts, deduplicada por IP.
@@ -43,7 +51,7 @@ func NewHostTable(selfIPs map[string]bool) *HostTable {
 // AddOrUpdate adiciona um host ou atualiza um existente (dedup por IP).
 // pktLen é o tamanho em bytes do pacote recebido (0 se não aplicável).
 // Retorna o host (novo ou atualizado) e um bool indicando se é host novo.
-func (t *HostTable) AddOrUpdate(ip, mac string, pktLen int) (*Host, bool) {
+func (t *HostTable) AddOrUpdate(ip, mac, iface string, vlan, pktLen int) (*Host, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -70,6 +78,8 @@ func (t *HostTable) AddOrUpdate(ip, mac string, pktLen int) (*Host, bool) {
 		Online:    true,
 		Count:     1,
 		TotalLen:  pktLen,
+		VLAN:      vlan,
+		Iface:     iface,
 		FirstSeen: now,
 		LastSeen:  now,
 	}
@@ -104,9 +114,9 @@ func (t *HostTable) FinishScanCycle(timeout time.Duration) {
 	}
 }
 
-// ResolveHost resolve (uma única vez) o hostname e o vendor de um host.
+// ResolveHost resolve (uma única vez) o hostname, vendor e fingerprint de um host.
 func (t *HostTable) ResolveHost(h *Host) {
-	t.updateFields(h.IP, resolveHostname(h.IP, h.IsSelf), lookupVendor(h.MAC))
+	t.updateFields(h.IP, resolver.Hostname(h.IP, h.IsSelf), oui.Lookup(h.MAC))
 }
 
 // Count retorna o número de hosts únicos.
@@ -136,7 +146,7 @@ func (t *HostTable) Snapshot() []Host {
 	return out
 }
 
-// updateFields grava Hostname/Vendor em um host, sob lock.
+// updateFields grava Hostname/Vendor/Fingerprint em um host, sob lock.
 func (t *HostTable) updateFields(ip, hostname, vendor string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -147,6 +157,7 @@ func (t *HostTable) updateFields(ip, hostname, vendor string) {
 		if vendor != "" {
 			h.Vendor = vendor
 		}
+		h.Fingerprint = fingerprint.Classify(vendor, hostname)
 	}
 }
 
@@ -154,8 +165,16 @@ func (t *HostTable) updateFields(ip, hostname, vendor string) {
 func (t *HostTable) Resolve() {
 	hosts := t.List()
 	for _, h := range hosts {
-		h.Hostname = resolveHostname(h.IP, h.IsSelf)
-		h.Vendor = lookupVendor(h.MAC)
+		h.Hostname = resolver.Hostname(h.IP, h.IsSelf)
+		h.Vendor = oui.Lookup(h.MAC)
+		h.Fingerprint = fingerprint.Classify(h.Vendor, h.Hostname)
 		t.updateFields(h.IP, h.Hostname, h.Vendor)
+	}
+}
+
+// ForEach executa fn para cada host na ordem de descoberta (thread-safe).
+func (t *HostTable) ForEach(fn func(*Host)) {
+	for _, h := range t.List() {
+		fn(h)
 	}
 }

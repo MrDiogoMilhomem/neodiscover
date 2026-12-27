@@ -1,3 +1,7 @@
+// Package main — ponto de entrada do neodiscover.
+//
+// Parsing de flags, orquestração do scanner e escolha da apresentação
+// (tela dinâmica, saída parsable ou exportação JSON/CSV/YAML).
 package main
 
 import (
@@ -6,6 +10,10 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"neodiscover/src/host"
+	"neodiscover/src/output"
+	"neodiscover/src/scanner"
 )
 
 // Metadados de versão. Os valores reais vêm do arquivo .version da raiz do
@@ -19,6 +27,15 @@ var (
 	buildDate = "unknown"   // data de compilação (UTC)
 	commit    = "unknown"   // hash do git (se disponível)
 )
+
+// filterList coleta flags -F/--filter repetíveis ("campo=valor").
+type filterList []string
+
+func (f *filterList) String() string { return fmt.Sprint([]string(*f)) }
+func (f *filterList) Set(v string) error {
+	*f = append(*f, v)
+	return nil
+}
 
 func main() {
 	// -v / --version / version: mostra a versão e sai.
@@ -35,17 +52,27 @@ func main() {
 	ctx, stop := setupSignalCtx()
 	defer stop()
 
-	scanner, err := NewScanner(cfg.options)
+	sc, err := scanner.NewScanner(cfg.options)
 	if err != nil {
 		fatal(err)
 	}
-	defer scanner.Close()
+	defer sc.Close()
 
-	if cfg.options.Parsable {
-		runParsable(ctx, scanner)
+	// Compila os filtros de saída uma única vez.
+	filters, err := output.ParseFilterSpecs(cfg.options.Filters)
+	if err != nil {
+		fatal(err)
+	}
+
+	if cfg.options.Output != "" {
+		runExport(ctx, sc, filters)
 		return
 	}
-	runInteractive(ctx, scanner)
+	if cfg.options.Parsable {
+		runParsable(ctx, sc, filters)
+		return
+	}
+	runInteractive(ctx, sc, filters)
 }
 
 func fatal(err error) {
@@ -60,39 +87,62 @@ func printVersion() {
 	fmt.Printf("licença: GPL-3.0\n")
 }
 
+// filteredHosts aplica os filtros à tabela atual do scanner.
+func filteredHosts(sc *scanner.Scanner, filters []output.Filter) []host.Host {
+	hosts := sc.Table().Snapshot()
+	return output.ApplyFilters(hosts, filters)
+}
+
+// runExport executa o scan e exporta em JSON/CSV/YAML.
+func runExport(ctx context.Context, sc *scanner.Scanner, filters []output.Filter) {
+	if err := sc.Run(ctx, false); err != nil {
+		fatal(err)
+	}
+	sc.Resolve()
+	hosts := filteredHosts(sc, filters)
+	if err := output.Export(os.Stdout, sc.Options().Output, hosts); err != nil {
+		fatal(err)
+	}
+}
+
 // runParsable executa em modo parsable (sem tela, formato tabular p/ scripts).
-func runParsable(ctx context.Context, scanner *Scanner) {
-	if scanner.opts.Continue {
+func runParsable(ctx context.Context, sc *scanner.Scanner, filters []output.Filter) {
+	if sc.Options().Continue {
 		// -L: continua capturando e reimprime a cada host novo.
-		scanner.SetOnNewHost(func() {
-			printParsable(scanner, false)
+		sc.SetOnNewHost(func() {
+			printParsable(sc, filters, false)
 		})
-		if err := scanner.Run(ctx, true); err != nil {
+		if err := sc.Run(ctx, true); err != nil {
 			fatal(err)
 		}
 		return
 	}
 
-	if err := scanner.Run(ctx, false); err != nil {
+	if err := sc.Run(ctx, false); err != nil {
 		fatal(err)
 	}
-	scanner.Resolve()
-	printParsable(scanner, !scanner.opts.NoHeader)
+	sc.Resolve()
+	printParsable(sc, filters, !sc.Options().NoHeader)
 }
 
 // runInteractive executa o scan e mantém uma tela dinâmica (estilo netdiscover)
 // atualizada em tempo real. O scanner continua capturando após "Finished!"
 // (assim como o original) até o usuário interromper (Ctrl+C).
-func runInteractive(ctx context.Context, scanner *Scanner) {
+func runInteractive(ctx context.Context, sc *scanner.Scanner, filters []output.Filter) {
+	var renderer output.Renderer
 	go func() {
-		if err := scanner.Run(ctx, true); err != nil {
+		if err := sc.Run(ctx, true); err != nil {
 			fmt.Fprintf(os.Stderr, "\r[neodiscover] %v\n", err)
 			return
 		}
 	}()
 
 	for {
-		renderScreen(os.Stderr, scanner)
+		phase := sc.Phase()
+		if phase == "" {
+			phase = "..."
+		}
+		renderer.Render(os.Stderr, phase, sc.NetworkLabel(), filteredHosts(sc, filters))
 		select {
 		case <-ctx.Done():
 			fmt.Fprint(os.Stderr, "\033[0m\n") // garante reset de cor e nova linha
@@ -102,45 +152,23 @@ func runInteractive(ctx context.Context, scanner *Scanner) {
 	}
 }
 
-// printParsable imprime os hosts em formato tabular simples.
-func printParsable(scanner *Scanner, withHeader bool) {
-	iface := scanner.Interface()
-	hosts := scanner.Table().List()
-
-	if withHeader {
-		fmt.Printf("# neodiscover %s — scan em %s (%s)\n", version, iface.Name, iface.CIDR)
-		fmt.Println("# IP            MAC Address       Hostname             Vendor      Count Self")
-	}
-
-	for _, h := range hosts {
-		self := ""
-		if h.IsSelf {
-			self = "SELF"
-		}
-
-		hostname := h.Hostname
-		if hostname == "" {
-			hostname = "-"
-		}
-
-		vendor := h.Vendor
-		if vendor == "" {
-			vendor = "-"
-		}
-
-		fmt.Printf("%-15s %-18s %-20s %-12s %-6d %s\n", h.IP, h.MAC, hostname, vendor, h.Count, self)
-	}
+// printParsable imprime os hosts em formato tabular (com opção de filtro).
+func printParsable(sc *scanner.Scanner, filters []output.Filter, withHeader bool) {
+	hosts := filteredHosts(sc, filters)
+	output.PrintParsable(os.Stdout, version, sc.NetworkLabel(), hosts, withHeader)
 }
 
 type config struct {
-	options ScanOptions
+	options scanner.ScanOptions
 }
 
 func parseFlags() config {
 	var c config
 
 	o := &c.options
-	flag.StringVar(&o.IfaceName, "i", "", "interface de rede (ex: eth0, wlan0)")
+	var filters filterList
+
+	flag.StringVar(&o.Ifaces, "i", "", "interface(s): nome, 'all' ou lista separada por vírgula")
 	flag.StringVar(&o.CIDR, "r", "", "rede/CIDR para escanear (ex: 192.168.1.0/24)")
 	flag.BoolVar(&o.Passive, "p", false, "modo passivo: apenas ouve, não envia ARP")
 	flag.IntVar(&o.Repeat, "c", 1, "número de repetições do envio de cada ARP request")
@@ -152,9 +180,14 @@ func parseFlags() config {
 	flag.BoolVar(&o.NoHeader, "N", false, "não imprime cabeçalho no modo parsable")
 	flag.BoolVar(&o.AssumeRoot, "R", false, "assume privilégios de root sem verificar")
 	flag.IntVar(&o.PresenceTimeout, "t", 15, "segundos sem resposta p/ marcar host como offline (0 desativa)")
+	flag.IntVar(&o.VLAN, "Q", 0, "VLAN ID (802.1Q) para o scan (0 = sem tag)")
+	flag.StringVar(&o.Output, "o", "", "formato de exportação: json, csv ou yaml")
+	flag.Var(&filters, "F", "filtro de saída campo=valor (repetível); ex.: -F vendor=Apple")
+	flag.Var(&filters, "filter", "filtro de saída campo=valor (repetível)")
 
 	flag.Usage = usage
 	flag.Parse()
+	o.Filters = []string(filters)
 
 	if o.Repeat < 1 {
 		o.Repeat = 1
@@ -174,13 +207,18 @@ func usage() {
 Uso: neodiscover [opções]
 
 Opções:
-  -i interface   Interface de rede (padrão: primeira Ethernet/WiFi não-virtual)
+  -i interface   Interface(s): nome, 'all' ou lista separada por vírgula
+                 (padrão: melhor interface não-virtual)
   -r CIDR        Rede para escanear (padrão: rede da interface escolhida)
   -p             Modo passivo: apenas ouve, não envia requisições
   -f             Modo fast: escaneia apenas IPs comuns (1, 2, 100, 200, 254)
   -c count       Número de repetições do envio de cada ARP request (padrão: 1)
   -s ms          Tempo de espera entre pacotes ARP em milissegundos (padrão: 1)
   -S             Suprime o tempo de espera entre requisições
+  -Q vlan        VLAN ID (802.1Q) para o scan (padrão: 0 = sem tag)
+  -o formato     Exporta em json, csv ou yaml (desativa a tela e o parsable)
+  -F campo=valor Filtra a saída (repetível). Campos: ip, mac, hostname, vendor,
+                 fingerprint, online, self, iface, vlan. Ex.: -F vendor=Apple
   -P             Saída parsable (formato tabular para scripts)
   -L             Como -P, mas continua ouvindo após o scan ativo
   -N             Não imprime cabeçalho no modo parsable (com -P/-L)
@@ -190,12 +228,21 @@ Opções:
   -h             Mostra esta ajuda
 
 Exemplos:
-  sudo neodiscover                    # escaneia a rede da interface local (tela dinâmica)
-  sudo neodiscover -i wlan0           # usa uma interface específica
-  sudo neodiscover -r 192.168.1.0/24  # escaneia um range específico
-  sudo neodiscover -p                 # modo passivo
-  sudo neodiscover -P -L              # saída parsable contínua
+  sudo neodiscover                        # escaneia a rede da interface local (tela dinâmica)
+  sudo neodiscover -i wlan0               # usa uma interface específica
+  sudo neodiscover -i all                 # escaneia todas as interfaces não-virtuais
+  sudo neodiscover -r 192.168.1.0/24      # escaneia um range específico
+  sudo neodiscover -p                     # modo passivo
+  sudo neodiscover -Q 45                  # escaneia a VLAN 45
+  sudo neodiscover -o json                # exporta os hosts em JSON
+  sudo neodiscover -o csv -F vendor=Apple # CSV apenas de dispositivos Apple
+  sudo neodiscover -P -L                  # saída parsable contínua
 
 A linha do próprio IP (deste equipamento) é exibida em vermelho.
 `, version)
+}
+
+// setupSignalCtx retorna um contexto cancelado por SIGINT/SIGTERM.
+func setupSignalCtx() (context.Context, context.CancelFunc) {
+	return scanner.SetupSignalCtx()
 }

@@ -3,6 +3,7 @@
 
 BINARY  := neodiscover
 PKG     := ./src
+PKGS    := ./...
 GOTOOL  ?= go
 SCRIPT  := ./build-deb.sh
 
@@ -31,15 +32,15 @@ build:
 
 ## test: roda os testes unitários
 test:
-	$(GOTOOL) test $(PKG)
+	$(GOTOOL) test $(PKGS)
 
 ## vet: análise estática
 vet:
-	$(GOTOOL) vet $(PKG)
+	$(GOTOOL) vet $(PKGS)
 
 ## fmt: formata o código fonte
 fmt:
-	$(GOTOOL) fmt ./src/
+	$(GOTOOL) fmt ./src/... ./
 
 ## run: executa o binário (requer privilégios de rede)
 run: build

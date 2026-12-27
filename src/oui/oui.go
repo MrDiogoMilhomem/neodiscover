@@ -1,4 +1,5 @@
-package main
+// Package oui — lookup do fabricante (vendor) a partir do prefixo OUI do MAC.
+package oui
 
 import (
 	"bufio"
@@ -7,10 +8,10 @@ import (
 	"sync"
 )
 
-// lookupVendor retorna o fabricante (vendor) a partir do prefixo OUI do MAC.
+// Lookup retorna o fabricante (vendor) a partir do prefixo OUI do MAC.
 // Tenta carregar uma base OUI do sistema (mais completa) e faz fallback
 // para a tabela embutida.
-func lookupVendor(mac string) string {
+func Lookup(mac string) string {
 	if mac == "" {
 		return "Unknown"
 	}
@@ -18,9 +19,9 @@ func lookupVendor(mac string) string {
 	if len(parts) < 3 {
 		return "Unknown"
 	}
-	oui := strings.ToUpper(parts[0] + parts[1] + parts[2])
+	pfx := strings.ToUpper(parts[0] + parts[1] + parts[2])
 
-	vendor, ok := ouiLookup(oui)
+	vendor, ok := ouiLookup(pfx)
 	if !ok {
 		return "Unknown"
 	}
@@ -89,13 +90,13 @@ func fillFromOUIFile(m map[string]string, path string) int {
 		if len(line) < 7 {
 			continue
 		}
-		oui := strings.ToUpper(line[:6])
+		pfx := strings.ToUpper(line[:6])
 		vendor := strings.TrimSpace(strings.SplitN(line[6:], ")", 2)[1])
 		vendor = strings.TrimSpace(vendor)
-		if oui == "" || vendor == "" {
+		if pfx == "" || vendor == "" {
 			continue
 		}
-		m[oui] = vendor
+		m[pfx] = vendor
 		loaded++
 	}
 	return loaded
